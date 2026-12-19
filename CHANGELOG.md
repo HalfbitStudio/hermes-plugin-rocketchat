@@ -5,6 +5,51 @@ All notable changes to this plugin are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-19
+
+Brings the plugin onto the plugin surface of Hermes Agent 1.x. Hermes 0.21 stays supported; CI
+now runs the suite against both 0.21.5 (Python 3.11-3.13) and 1.0.7 (Python 3.14).
+
+### Added
+
+- A card on the Connections page of the Hermes 1.x dashboard and Desktop app: once the plugin is
+  installed and enabled, Rocket.Chat is listed under Messaging with a description, a link to
+  this README and the server URL, token, user ID and allowlist as its first fields. The card
+  used to show the dependency note as its description and every `ROCKETCHAT_*` variable in
+  alphabetical order.
+- `requires_hermes: ">=0.21.5"` in the manifest, so an older Hermes skips the plugin with a
+  version message instead of failing on a missing adapter seam.
+
+### Fixed
+
+- Session-title sync to the room topic works again on Hermes 1.x. It read the title through
+  `SessionStore._db`, which is `None` there, so `ROCKETCHAT_TOPIC_SYNC` silently did nothing.
+  The title now comes from the storage interface (`SessionStore.persistence`), with the old
+  `SessionDB` as the fallback for Hermes 0.21-0.23.
+- Session lookups (title sync, "does this thread already have a session") use the adapter's
+  own session key instead of the free `build_session_key()`, which ignored the owning profile:
+  under `gateway.multiplex_profiles` a secondary profile's sessions were never found.
+- A thread whose session was suspended gets its thread context again on the next message, as
+  the session starts fresh.
+- `config.yaml` values are bridged through Hermes' own `yaml_env_setter`. On Hermes 1.x an edited
+  or removed `platforms.rocketchat` key now takes effect on the next gateway start; the plugin's
+  own unmarked write used to survive an in-place restart and shadow the file.
+
+### Changed
+
+- The credential lock is the base adapter's `_acquire_platform_lock`. A second gateway on the
+  same bot account gets a retryable error that names the holding profile and PID (fatal-error
+  code `rocketchat_lock`, was a non-retryable `lock_conflict`), and `hermes gateway run --replace`
+  can take the account over.
+- Env-versus-YAML precedence is Hermes' rule, not the plugin's. On Hermes 1.x a value in `.env`
+  still wins, but a variable merely inherited from the launching shell loses to an explicit
+  `config.yaml` key. Hermes 0.21 keeps "any set variable wins".
+- Imports outside Hermes' public plugin API (`hermes plugins validate`) drop from fourteen to
+  five; the remaining four seams have no public equivalent and are documented in `AGENTS.md`
+  (decision 16). A missing `agent.markdown_tables` no longer fails the send: the text goes out
+  unconverted.
+- The setup wizard names the active profile's `.env` instead of a fixed `~/.hermes/.env`.
+
 ## [1.5.2] - 2026-11-03
 
 ### Fixed

@@ -7,7 +7,7 @@ full model; this file lists the decisions that are easy to get wrong.
 
 A Hermes gateway platform adapter for self-hosted Rocket.Chat. REST API v1 for everything sent,
 the Realtime (DDP) WebSocket for everything received, `aiohttp` only (already a Hermes
-dependency). Targets Hermes Agent 0.21+ and Rocket.Chat 6.x–8.x.
+dependency). Targets Hermes Agent 0.21 through 1.x (CI: 0.21.5 and 1.0.7) and Rocket.Chat 6.x–8.x.
 
 ## File map
 
@@ -21,8 +21,8 @@ dependency). Targets Hermes Agent 0.21+ and Rocket.Chat 6.x–8.x.
 | `tools.py` | Ten agent tools with their own authorization layer, rate limiting, output budgets |
 | `setup_wizard.py` | `hermes gateway setup` flow |
 | `plugin.yaml` | Manifest: version, env inventory (keep in sync with README and `_YAML_BRIDGE`) |
-| `__init__.py` | `register(ctx)` |
-| `tests/` | `harness.py` (loader, adapter factory, fake aiohttp), `test_adapter.py` (legacy suite), `test_republish.py`, `test_ddp.py`, `test_inbound.py`, `test_standalone.py`, `test_config.py`, `test_plugin_load.py` |
+| `__init__.py` | `register(ctx)`, Connections-page card (`_DASHBOARD_CARD`, passed only to cores that know the fields) |
+| `tests/` | `harness.py` (loader, adapter factory, fake aiohttp), `test_adapter.py` (legacy suite), `test_republish.py`, `test_ddp.py`, `test_inbound.py`, `test_standalone.py`, `test_config.py`, `test_hermes_seams.py`, `test_plugin_load.py` |
 | `docs/architecture.md` | Pipeline, DDP state machine, authorization table, invariants |
 
 ## Design decisions
@@ -136,9 +136,13 @@ the env allowlist) as `[unverified sender]`, and hands the block to Hermes as
 
 Every `ROCKETCHAT_*` read goes through `helpers.env_get` (→ `gateway.platforms._shared.get_scoped_secret`),
 never `os.getenv`, so a multiplexed secondary profile never borrows the default profile's PAT or
-allowlists. `connect()` takes `acquire_scoped_lock("rocketchat", "<url>:<user_id>")`.
-`_apply_yaml_config` bridges `platforms.rocketchat` keys from `config.yaml` (env wins).
-`check_requirements` is a passive dependency probe; `validate_config` checks credentials.
+allowlists. `connect()` takes the base adapter's `_acquire_platform_lock("rocketchat",
+"<url>:<user_id>", ...)` (retryable conflict naming the holder, `--replace` handoff).
+`_apply_yaml_config` bridges `platforms.rocketchat` keys from `config.yaml`; the env write goes
+through Hermes' `yaml_env_setter`, never `os.environ` directly, so precedence (`.env` wins),
+the multiplex skip and, on 1.x, the bridge markers that let an edited YAML key take effect are
+the host's. `check_requirements` is a passive dependency probe; `validate_config` checks
+credentials.
 
 ### 14. Agent tools fail closed at a second authorization layer
 
@@ -154,6 +158,28 @@ destination is the session's own room by construction).
 `SessionSource.user_name` is `u.name → u.username → u._id`; authorization uses `u._id`. DM
 replies never carry `tmid`; in `thread` mode a top-level channel/group message is its own thread
 root and `_thread_target_for_reply` prefers `metadata["thread_id"]` over `reply_to`.
+
+### 16. Hermes seams: public surface first
+
+`hermes plugins validate .` lists every import outside Hermes' public plugin API
+(`hermes_cli/data/plugin_api.json`); internals move between releases without notice (1.x made
+`SessionStore._db` return `None`, which silently stopped title sync). Use the seam, not the
+internal:
+
+| Need | Seam |
+|---|---|
+| `SessionSource` | `self.build_source(...)`, never `SessionSource(...)` |
+| Session key | `self._source_session_key(source)`, never the free `build_session_key()` (it drops the profile namespace under multiplexing) |
+| Session entry | `session_store.lookup_by_session_key(key)`, never `_entries` |
+| Session title | `session_store.persistence.sessions.get_title(id)`; `_db.get_session_title` only as the pre-0.24 fallback |
+| Events | `gateway.platforms.event` (`MessageEvent`, `MessageType`, `ProcessingOutcome`) |
+| Setup wizard | `hermes_cli.setup` (prompts), `hermes_cli.cli_output`, `hermes_cli.config` |
+
+Four imports have no public equivalent and stay, each failing safe: `agent.markdown_tables`
+(table realign; text is sent unconverted if it is gone), `hermes_cli.plugins.invoke_hook`
+(decision 5), `hermes_cli.commands.is_gateway_known_command` (decision 6), and the ContextVars
+in `gateway.session_context` (decision 14: the public `get_session_env` falls back to
+`os.environ`, which authorization must not trust). Do not add a fifth.
 
 ## Known pitfalls
 
@@ -172,10 +198,17 @@ root and `_thread_target_for_reply` prefers `metadata["thread_id"]` over `reply_
 ## Testing
 
 ```bash
+# Hermes 1.x (Python 3.14, installs only from its lockfile)
+(cd ~/.hermes/hermes-agent && uv sync --frozen --python 3.14 \
+  && uv pip install --python .venv/bin/python pytest pytest-asyncio pytest-timeout ruff)
+HERMES_AGENT_PATH=~/.hermes/hermes-agent PY=~/.hermes/hermes-agent/.venv/bin/python make test
+# Hermes 0.21 (Python 3.11-3.13)
 python -m pip install -e ~/.hermes/hermes-agent pytest pytest-asyncio pytest-timeout ruff
 HERMES_AGENT_PATH=~/.hermes/hermes-agent make test
+
 make lint
 make doctor
+hermes plugins validate .   # 1.x: must list no new private core import
 ```
 
 `tests/harness.py` provides `load_plugin()`, `make_adapter()`, `make_post()` and fake aiohttp

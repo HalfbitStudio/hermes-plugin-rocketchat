@@ -25,6 +25,8 @@ Configuration:
     ``ROCKETCHAT_TOKEN`` and ``ROCKETCHAT_USER_ID`` are required.
 """
 
+import dataclasses
+
 from .adapter import RocketchatAdapter
 from .helpers import (
     MAX_MESSAGE_LENGTH,
@@ -44,6 +46,19 @@ from .tools import (
 )
 
 __all__ = ["register", "RocketchatAdapter"]
+
+# Connections-page card (dashboard and Desktop, Hermes 1.x).  Without it the card's
+# description is ``install_hint`` and its fields are every ROCKETCHAT_* variable, A to Z.
+_DASHBOARD_CARD = {
+    "dashboard_description": "Run Hermes from Rocket.Chat DMs, channels, and threads on a self-hosted workspace.",
+    "docs_url": "https://github.com/HalfbitStudio/hermes-plugin-rocketchat#readme",
+    "dashboard_env_vars": (
+        "ROCKETCHAT_URL",
+        "ROCKETCHAT_TOKEN",
+        "ROCKETCHAT_USER_ID",
+        "ROCKETCHAT_ALLOWED_USERS",
+    ),
+}
 
 
 def _read_tool_requirements() -> bool:
@@ -85,7 +100,12 @@ def register(ctx):
             emoji=emoji,
         )
 
+    # Older cores (0.21) have no card fields and reject unknown register_platform kwargs.
+    from gateway.platform_registry import PlatformEntry
+
+    known = {f.name for f in dataclasses.fields(PlatformEntry)}
     ctx.register_platform(
+        **{key: value for key, value in _DASHBOARD_CARD.items() if key in known},
         name="rocketchat",
         label="Rocket.Chat",
         adapter_factory=lambda cfg: RocketchatAdapter(cfg),

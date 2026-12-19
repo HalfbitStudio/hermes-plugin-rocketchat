@@ -692,28 +692,25 @@ _YAML_BRIDGE = (
 def _apply_yaml_config(yaml_cfg: dict, rocketchat_cfg: dict) -> Optional[dict]:
     """Translate ``platforms.rocketchat`` keys from ``config.yaml`` into env vars and ``extra``.
 
-    Implements Hermes' ``apply_yaml_config_fn`` contract.  Environment variables win
-    (writes are guarded by ``not os.getenv``).  Under a multiplexed secondary
-    profile the env write is skipped, because ``os.environ`` is shared by every
-    profile; the values are still returned so the caller seeds this profile's
-    ``PlatformConfig.extra``, which the adapter reads first.
+    Implements Hermes' ``apply_yaml_config_fn`` contract.  The env write goes through
+    Hermes' ``yaml_env_setter``, which owns the policy: an operator's ``.env`` value
+    wins, a multiplexed secondary profile never writes the shared ``os.environ``, and
+    (Hermes 1.x) a bridged value is marked so an edited or removed YAML key takes
+    effect on the next start.  The values are also returned so the caller seeds this
+    profile's ``PlatformConfig.extra``, which the adapter reads first.
     """
     if not isinstance(rocketchat_cfg, dict):
         return None
-    try:
-        from gateway.platforms._shared import profile_scoped
+    from gateway.platforms._shared import yaml_env_setter
 
-        skip_env_bridge = bool(profile_scoped())
-    except Exception:
-        skip_env_bridge = False
+    set_env = yaml_env_setter()
     seeded: dict = {}
     for key, env, to_env in _YAML_BRIDGE:
         if key not in rocketchat_cfg or rocketchat_cfg[key] is None:
             continue
         value = rocketchat_cfg[key]
         seeded[key] = value
-        if not skip_env_bridge and not os.getenv(env):
-            os.environ[env] = to_env(value)
+        set_env(env, to_env(value))
     home = seeded.get("home_channel")
     if home is not None and not isinstance(home, dict):
         seeded["home_channel"] = {
@@ -798,6 +795,12 @@ def format_tables_as_code(text: str) -> str:
     to keep verbatim.
     """
     if not text or "|" not in text:
+        return text
+    try:
+        _table_helpers()
+    except ImportError:
+        # agent.markdown_tables is Hermes-internal (no public table aligner exists):
+        # if a release moves it, deliver the text as written instead of failing the send.
         return text
     parts = _FENCED_REGION_RE.split(text)
     return "".join(

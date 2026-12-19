@@ -97,7 +97,6 @@ class RocketchatAdapter(
         # Name the server expects in ``user-activity`` typing frames
         # (``UI_Use_Real_Name`` switches it to the display name).
         self._typing_name: str = ""
-        self._lock_key: Optional[str] = None
         self._auth_failure_reported = False
 
         # aiohttp session + websocket handle
@@ -311,29 +310,12 @@ class RocketchatAdapter(
         if not self._validate_auth_config():
             return False
 
-        # One PAT must not be driven by two gateways or profiles at once:
-        # both would answer every message.
-        lock_key = f"{self._base_url}:{self._bot_user_id}"
-        try:
-            from gateway.status import acquire_scoped_lock
-
-            acquired, _holder = acquire_scoped_lock("rocketchat", lock_key)
-            if not acquired:
-                logger.error(
-                    "Rocket.Chat: this bot account is already in use by another Hermes profile or gateway"
-                )
-                self._set_fatal_error(
-                    "lock_conflict",
-                    "Rocket.Chat bot account in use by another profile",
-                    retryable=False,
-                )
-                return False
-            self._lock_key = lock_key
-        except ImportError:
-            self._lock_key = None
-        except Exception:
-            logger.debug("Rocket.Chat: scoped lock unavailable", exc_info=True)
-            self._lock_key = None
+        # One PAT must not be driven by two gateways or profiles at once: both would
+        # answer every message.  The base helper names the holder and honours --replace.
+        if not self._acquire_platform_lock(
+            "rocketchat", f"{self._base_url}:{self._bot_user_id}", "Rocket.Chat bot account"
+        ):
+            return False
 
         self._session = aiohttp.ClientSession(
             timeout=aiohttp.ClientTimeout(total=30), trust_env=False
@@ -349,7 +331,7 @@ class RocketchatAdapter(
                 "ROCKETCHAT_TOKEN, ROCKETCHAT_USER_ID, ROCKETCHAT_URL"
             )
             await self._session.close()
-            self._release_scoped_lock()
+            self._release_platform_lock()
             return False
 
         if me.get("_id") and me["_id"] != self._bot_user_id:
@@ -393,15 +375,6 @@ class RocketchatAdapter(
                     return display if entry.get("value") is True else username
         return username
 
-    def _release_scoped_lock(self) -> None:
-        if not self._lock_key:
-            return
-        with contextlib.suppress(Exception):
-            from gateway.status import release_scoped_lock
-
-            release_scoped_lock("rocketchat", self._lock_key)
-        self._lock_key = None
-
     async def disconnect(self) -> None:
         """Disconnect from Rocket.Chat."""
         self._closing = True
@@ -429,7 +402,7 @@ class RocketchatAdapter(
         if self._session and not self._session.closed:
             await self._session.close()
 
-        self._release_scoped_lock()
+        self._release_platform_lock()
         self._mark_disconnected()
         logger.info("Rocket.Chat: disconnected")
 
@@ -592,34 +565,19 @@ class RocketchatAdapter(
         if not session_store or source is None:
             return
         try:
-            from gateway.session import build_session_key
-
-            store_cfg = getattr(session_store, "config", None)
-            session_key = build_session_key(
-                source,
-                group_sessions_per_user=(
-                    getattr(store_cfg, "group_sessions_per_user", True) if store_cfg else True
-                ),
-                thread_sessions_per_user=(
-                    getattr(store_cfg, "thread_sessions_per_user", False) if store_cfg else False
-                ),
+            entry = session_store.lookup_by_session_key(self._source_session_key(source))
+            if entry is None:
+                return
+            # Hermes 0.24+ reads titles through the storage interface; older cores
+            # expose the SessionDB as ``_db`` (unset there on newer ones).
+            store = getattr(session_store, "persistence", None)
+            title = (
+                store.sessions.get_title(entry.session_id)
+                if store is not None
+                else session_store._db.get_session_title(entry.session_id)
             )
-            session_store._ensure_loaded()
-            entry = session_store._entries.get(session_key)
         except Exception as exc:
-            logger.debug("Title sync: session lookup failed: %s", type(exc).__name__)
-            return
-        if entry is None:
-            return
-
-        # Get the session title from the SQLite DB
-        db = getattr(session_store, "_db", None)
-        if not db:
-            return
-        try:
-            title = db.get_session_title(entry.session_id)
-        except Exception as exc:
-            logger.debug("Title sync: get_title failed: %s", type(exc).__name__)
+            logger.debug("Title sync: session title lookup failed: %s", type(exc).__name__)
             return
         if not title:
             return

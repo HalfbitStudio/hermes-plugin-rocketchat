@@ -9,10 +9,15 @@ import importlib.util
 import json
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-import yaml
+
+try:  # Hermes 1.x reads YAML through hermes_yaml and no longer ships PyYAML
+    from hermes_yaml import safe_load as yaml_safe_load
+except ImportError:
+    from yaml import safe_load as yaml_safe_load
 
 from gateway import session_context
 from gateway.config import Platform, PlatformConfig
@@ -510,6 +515,13 @@ class TestTableFormatting:
     def test_prose_containing_a_pipe_is_unchanged(self):
         source = "linha com | pipe no meio do texto\noutra linha"
         assert self.adapter.format_message(source) == source
+
+    def test_message_is_still_delivered_when_hermes_moves_its_table_helpers(self, monkeypatch):
+        """agent.markdown_tables is Hermes-internal: its absence must not fail every send."""
+        helpers = sys.modules[f"{RocketchatAdapter.__module__.rsplit('.', 1)[0]}.helpers"]
+        monkeypatch.setattr(helpers, "_TABLE_HELPERS", None)
+        monkeypatch.setitem(sys.modules, "agent.markdown_tables", None)
+        assert self.adapter.format_message(self.NARROW) == self.NARROW.strip()
 
     def test_conversion_is_idempotent(self):
         once = self.adapter.format_message(self.NARROW)
@@ -1275,16 +1287,12 @@ class TestHandleMessage:
             mentions=[{"_id": "bot_uid", "username": "hermesbot"}],
         ))
         root_event = adapter.handle_message.await_args[0][0]
-        root_session_key = build_session_key(
-            root_event.source,
-            group_sessions_per_user=True,
-            thread_sessions_per_user=False,
-        )
 
         adapter._session_store = MagicMock()
-        adapter._session_store.config.group_sessions_per_user = True
-        adapter._session_store.config.thread_sessions_per_user = False
-        adapter._session_store._entries = {root_session_key: object()}
+        root_session_key = adapter._source_session_key(root_event.source)
+        adapter._session_store.lookup_by_session_key.side_effect = {
+            root_session_key: SimpleNamespace(suspended=False)
+        }.get
         adapter._fetch_thread_context = AsyncMock()
         adapter.handle_message.reset_mock()
 
@@ -1295,12 +1303,7 @@ class TestHandleMessage:
         ))
 
         reply_event = adapter.handle_message.await_args[0][0]
-        reply_session_key = build_session_key(
-            reply_event.source,
-            group_sessions_per_user=True,
-            thread_sessions_per_user=False,
-        )
-        assert reply_session_key == root_session_key
+        assert adapter._source_session_key(reply_event.source) == root_session_key
         adapter._fetch_thread_context.assert_not_awaited()
 
     @pytest.mark.asyncio
@@ -1647,7 +1650,7 @@ class TestAgentTools:
         register(ctx)
         registered = {c[1]["name"] for c in ctx.register_tool.call_args_list}
         manifest_path = Path(__file__).resolve().parents[1] / "plugin.yaml"
-        manifest = yaml.safe_load(manifest_path.read_text())
+        manifest = yaml_safe_load(manifest_path.read_text())
         assert set(manifest["provides_tools"]) == registered
 
     @pytest.mark.asyncio
