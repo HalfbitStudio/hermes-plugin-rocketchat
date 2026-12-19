@@ -9,8 +9,10 @@
    origin, and only through bounded requests. Every capability that widens that (writes, host
    files, slash forwarding, topic writes, cross-room reads) is a separate default-off setting.
 3. The plugin stays inside Hermes' documented platform-adapter surface (`BasePlatformAdapter`,
-   `PlatformEntry`, profile-scoped secrets, the scoped credential lock, the YAML bridge) so it
-   survives Hermes upgrades and multiplexed profiles.
+   `PlatformEntry`, profile-scoped secrets, the scoped credential lock, the YAML bridge, the
+   adapter's session-key and `build_source` seams) so it survives Hermes upgrades and multiplexed
+   profiles. `hermes plugins validate .` lists the imports that fall outside it; AGENTS.md
+   decision 16 names the four that remain and why.
 4. Transport failures are loud: a rejected token stops reconnecting and is reported through the
    gateway's fatal-error path; a half-open socket is detected by keepalive; nothing "looks healthy"
    while silently receiving nothing.

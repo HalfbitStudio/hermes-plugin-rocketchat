@@ -5,16 +5,10 @@ from __future__ import annotations
 
 def interactive_setup() -> None:
     """Interactive ``hermes gateway setup`` flow for the Rocket.Chat platform."""
-    from hermes_cli.setup import (
-        prompt,
-        prompt_yes_no,
-        save_env_value,
-        get_env_value,
-        print_header,
-        print_info,
-        print_warning,
-        print_success,
-    )
+    from hermes_cli.cli_output import print_header, print_info, print_success, print_warning
+    from hermes_cli.config import get_env_value, save_env_value
+    from hermes_cli.setup import prompt, prompt_yes_no
+    from hermes_constants import display_hermes_home
 
     print_header("Rocket.Chat")
     existing_url = get_env_value("ROCKETCHAT_URL")
@@ -88,7 +82,7 @@ def interactive_setup() -> None:
             print_info("No users allowed — bot will ignore all messages until you add IDs.")
 
     print()
-    print_success("Rocket.Chat configuration saved to ~/.hermes/.env")
+    print_success(f"Rocket.Chat configuration saved to {display_hermes_home()}/.env")
     print_info("Restart the gateway for changes to take effect: hermes gateway restart")
 
 

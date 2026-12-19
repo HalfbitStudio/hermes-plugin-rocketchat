@@ -28,6 +28,9 @@ hermes gateway restart
 The installer clones this repository into `~/.hermes/plugins/rocketchat-platform/`. Update with
 `hermes plugins update rocketchat-platform` followed by a gateway restart.
 
+On Hermes 1.x the installed plugin also appears in the dashboard and Desktop app under
+Connections → Messaging, where the same settings can be entered instead of running the wizard.
+
 If Hermes disabled the plugin after updating to 1.5.0, update to 1.5.1 or newer and explicitly
 re-enable it before restarting:
 
@@ -37,8 +40,9 @@ hermes plugins enable rocketchat-platform
 hermes gateway restart
 ```
 
-Requirements: Hermes Agent 0.21 or newer, Python 3.11+, a Rocket.Chat 6.x, 7.x or 8.x workspace,
-and `ffmpeg` on the gateway host if voice messages should be transcribed.
+Requirements: Hermes Agent 0.21 or newer (tested on 0.21.5 and 1.0.7; Hermes 1.x itself runs on
+Python 3.14), a Rocket.Chat 6.x, 7.x or 8.x workspace, and `ffmpeg` on the gateway host if voice
+messages should be transcribed.
 
 ## Quick start
 
@@ -140,8 +144,9 @@ timeout costs reconnect churn rather than messages.
 ## Configuration
 
 Every setting is an environment variable in `~/.hermes/.env`. The same keys, lower-cased and
-without the `ROCKETCHAT_` prefix, work under `platforms.rocketchat` in `config.yaml`; environment
-variables win when both are set.
+without the `ROCKETCHAT_` prefix, work under `platforms.rocketchat` in `config.yaml`; a value in
+`.env` wins when both are set. Hermes owns that rule: on Hermes 1.x a variable merely inherited
+from the launching shell loses to an explicit `config.yaml` key, as for every platform.
 
 ```yaml
 platforms:
@@ -354,11 +359,16 @@ the authorization table, and the invariants the tests pin, is in
 
 ```bash
 git clone https://github.com/NousResearch/hermes-agent
-python -m pip install -e ./hermes-agent pytest pytest-asyncio pytest-timeout ruff
-HERMES_AGENT_PATH=./hermes-agent make test
+(cd hermes-agent && uv sync --frozen --python 3.14 \
+  && uv pip install --python .venv/bin/python pytest pytest-asyncio pytest-timeout ruff)
+HERMES_AGENT_PATH=./hermes-agent PY=./hermes-agent/.venv/bin/python make test
 make lint
 make doctor   # hermes plugins doctor . --ci
 ```
+
+Hermes 1.x installs only from its own lockfile (`uv sync`); for Hermes 0.21 use
+`python -m pip install -e ./hermes-agent pytest pytest-asyncio pytest-timeout ruff` on Python
+3.11-3.13 instead. CI runs the suite against both.
 
 The tests use fake aiohttp and DDP doubles and never contact a server. A live smoke test
 against a disposable local workspace (Docker) or your own one is described in

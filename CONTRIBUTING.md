@@ -30,6 +30,12 @@ make lint
 make doctor        # needs the hermes CLI on PATH
 ```
 
+That `pip install -e` line is for Hermes 0.21 (Python 3.11-3.13). Hermes 1.x installs only from
+its lockfile: run `uv sync --frozen --python 3.14` in the checkout, add the test tools with
+`uv pip install --python .venv/bin/python pytest pytest-asyncio pytest-timeout`, and pass
+`PY=<checkout>/.venv/bin/python` to `make test`. CI runs both; `hermes plugins validate .` (1.x)
+must not list a new private core import.
+
 The tests run against fake aiohttp/DDP doubles (`tests/harness.py`); no Rocket.Chat server is
 contacted. `tests/test_plugin_load.py` loads the plugin through Hermes' real `PluginManager`
 with a temporary `HERMES_HOME`, so registration mistakes surface without a gateway.

@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 from urllib.parse import quote, urlsplit
 
-from gateway.platforms.base import MessageEvent, MessageType, ProcessingOutcome
+from gateway.platforms.event import MessageEvent, MessageType, ProcessingOutcome
 
 from .helpers import (
     MediaDownloadTooLarge,
@@ -686,39 +686,21 @@ class InboundMixin:
     ) -> bool:
         """Check whether a session already exists for this thread.
 
-        Mirrors the Slack adapter: uses ``build_session_key()`` as the
-        single source of truth so per-user thread/group session settings
-        are respected. Returns False on any doubt — worst case the thread
-        context is prepended once more.
+        Mirrors the Slack adapter: the key comes from the base adapter's
+        ``_source_session_key()``, so per-user thread/group session settings and
+        the owning profile's namespace are respected. Returns False on any doubt —
+        worst case the thread context is prepended once more.
         """
         session_store = getattr(self, "_session_store", None)
         if not session_store:
             return False
         try:
-            from gateway.config import Platform
-            from gateway.session import SessionSource, build_session_key
-
-            source = SessionSource(
-                platform=Platform("rocketchat"),
-                chat_id=room_id,
-                chat_type=chat_type,
-                user_id=user_id,
-                thread_id=thread_id,
+            source = self.build_source(
+                chat_id=room_id, chat_type=chat_type, user_id=user_id, thread_id=thread_id
             )
-            store_cfg = getattr(session_store, "config", None)
-            session_key = build_session_key(
-                source,
-                group_sessions_per_user=(
-                    getattr(store_cfg, "group_sessions_per_user", True)
-                    if store_cfg else True
-                ),
-                thread_sessions_per_user=(
-                    getattr(store_cfg, "thread_sessions_per_user", False)
-                    if store_cfg else False
-                ),
-            )
-            session_store._ensure_loaded()
-            return session_key in session_store._entries
+            entry = session_store.lookup_by_session_key(self._source_session_key(source))
+            # A suspended session starts fresh on its next turn, so it still needs the context.
+            return entry is not None and not getattr(entry, "suspended", False)
         except Exception:
             return False
 
