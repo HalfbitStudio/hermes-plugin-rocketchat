@@ -107,7 +107,12 @@ Reactions use `chat.react` with an explicit `shouldReact` so retries are idempot
 `delete_message` uses `chat.delete`, which lets Hermes' ephemeral notices expire.
 
 The standalone sender used by cron and `send_message` shares none of the adapter state: it posts
-chunks and then uploads each `media_files` entry with the same two-step flow.
+chunks and then uploads each `media_files` entry (`(path, is_voice)` pairs from Hermes) with the
+same two-step flow, behind the same file gates as the live adapter. Its result carries
+`media_delivered`, or an error with `delivery: partial` and the ids that reached the room. On
+Hermes 1.x the registered `StandaloneSendPolicy(media_via_adapter=True)` routes media to the live
+adapter when a gateway runs and to this sender otherwise, which is also what makes a media-only
+`send_message` possible.
 
 ## Authorization model
 
@@ -122,6 +127,7 @@ chunks and then uploads each `media_files` entry with the same two-step flow.
 | Agent write tool | `ROCKETCHAT_AGENT_WRITE_TOOLS` ∧ current room, or exact room allowlist ∧ trusted user; room creation, DMs, name resolution always need a trusted user |
 | Agent file upload | write tools ∧ `ROCKETCHAT_AGENT_FILE_UPLOADS` ∧ path below `ROCKETCHAT_AGENT_FILE_ALLOWED_ROOTS` |
 | Model-emitted `MEDIA:` file delivery | `ROCKETCHAT_AGENT_FILE_UPLOADS` ∧ path below the allowed roots (destination is the session's own room by construction) |
+| Attachment from cron / `send_message` without a gateway | same gate as `MEDIA:` delivery, enforced in the standalone sender |
 
 Tool authorization reads Hermes' task-local session context only; a missing or partial context
 fails closed.

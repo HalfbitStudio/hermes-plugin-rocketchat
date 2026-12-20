@@ -5,6 +5,35 @@ All notable changes to this plugin are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.6.1] - 2026-12-20
+
+Out-of-process delivery (cron, `hermes send`, `send_message` with no gateway running) of
+attachments, after review of the 1.6.0 catalog pin.
+
+### Security
+
+- Attachments sent by the standalone sender obey the live adapter's rules: the file-upload opt-in
+  (`ROCKETCHAT_AGENT_WRITE_TOOLS` and `ROCKETCHAT_AGENT_FILE_UPLOADS`), the allowed roots
+  (`ROCKETCHAT_AGENT_FILE_ALLOWED_ROOTS`), the descriptor-relative open and
+  `ROCKETCHAT_AGENT_FILE_MAX_BYTES`. The sender used to upload any readable path it was handed,
+  and `send_message` media paths are chosen by the model. **A cron job that delivers files now
+  needs that opt-in**; without it the text is delivered and the result is an error naming the
+  refused attachment.
+
+### Fixed
+
+- The standalone sender accepts the `(path, is_voice)` pairs Hermes passes as `media_files`. It
+  kept only bare strings, so a captioned attachment lost its file while the send reported success.
+  An entry it does not understand now fails the send before anything is posted.
+- The result says what happened to the files: `media_delivered` when every file was uploaded,
+  otherwise an error with `delivery: partial` and the ids that already reached the room, so
+  Hermes does not replay them.
+- A file with no text can be sent on Hermes 1.x: the plugin declares a `StandaloneSendPolicy`
+  (`media_via_adapter`), without which `send_message` refuses media-only sends to a plugin
+  platform. Hermes 0.21 has no such seam and keeps refusing them. The policy type comes from
+  `gateway.platforms.send_targets`, which `hermes plugins validate` does not list as public
+  yet, so that report shows six names instead of five.
+
 ## [1.6.0] - 2026-12-19
 
 Brings the plugin onto the plugin surface of Hermes Agent 1.x. Hermes 0.21 stays supported; CI

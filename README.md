@@ -207,7 +207,7 @@ platforms:
 | `ROCKETCHAT_AGENT_WRITE_ALLOWED_ROOMS` | `""` | Exact room IDs eligible for cross-room writes; requester must also be trusted |
 | `ROCKETCHAT_AGENT_WRITE_TRUSTED_USERS` | `""` | User IDs allowed to create rooms, open DMs, resolve names, forward commands, write topics, and write cross-room |
 | `ROCKETCHAT_AGENT_TOOLS_ALLOW_EXTERNAL` | `false` | Allow write tools from non-Rocket.Chat or contextless sessions |
-| `ROCKETCHAT_AGENT_FILE_UPLOADS` | `false` | Enable host-file uploads (`rocketchat_send_file` and model-emitted `MEDIA:` paths) |
+| `ROCKETCHAT_AGENT_FILE_UPLOADS` | `false` | Enable host-file uploads (`rocketchat_send_file`, model-emitted `MEDIA:` paths, attachments delivered by cron or `hermes send`) |
 | `ROCKETCHAT_AGENT_FILE_ALLOWED_ROOTS` | `""` | Absolute directories files may come from, `:`-separated; POSIX only |
 | `ROCKETCHAT_AGENT_FILE_MAX_BYTES` | `104857600` | Local size guard; only the literal `0` disables it |
 | `ROCKETCHAT_AGENT_FILE_MAX_CONCURRENCY` | `1` | Concurrent file read/upload operations (1–4) |
@@ -251,8 +251,9 @@ act, so the plugin adds its own authorization layer in front of every credential
   allowed; creating rooms, opening DMs, resolving names, uploading host files, and any cross-room
   write need a trusted requester (and, for an existing room, the exact write allowlist).
 - **Host files.** `ROCKETCHAT_AGENT_FILE_UPLOADS=true` plus at least one allowed root are required
-  for `rocketchat_send_file` and for model-emitted `MEDIA:` paths. Paths are opened descriptor by
-  descriptor without following symlinks and are size-bounded.
+  for `rocketchat_send_file`, for model-emitted `MEDIA:` paths and for attachments delivered
+  without a running gateway (cron, `hermes send`). Paths are opened descriptor by descriptor
+  without following symlinks and are size-bounded.
 - **Network.** HTTPS by default, the token is sent only to the configured origin, API redirects are
   refused, attachment redirects are followed once without the token, and every response body, DDP
   frame, media download, thread context, and tool result is bounded.
@@ -297,7 +298,8 @@ never an administrator token.
 
 Combined with the built-in `cronjob` tool: *"remind @zed about the deploy tomorrow at 9, in a
 DM"* opens the DM with `rocketchat_dm` and schedules delivery to `rocketchat:<room_id>`, which
-works even if the gateway restarts in between. Cron deliveries can carry attachments.
+works even if the gateway restarts in between. Cron deliveries can carry attachments, under
+the same file-upload opt-in and allowed roots as every other host file.
 
 ### Loop-safe delegation
 

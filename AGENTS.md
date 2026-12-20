@@ -151,7 +151,10 @@ exact allowlists plus a trusted requester resolved from Hermes' task-local sessi
 files are read below configured roots via descriptor-relative opens, results are bounded and
 marked untrusted. Model-emitted `MEDIA:` delivery runs after Hermes clears the session context,
 so `_send_local_file` is gated by the file-upload capability and allowed roots only (the
-destination is the session's own room by construction).
+destination is the session's own room by construction). The standalone sender
+(`helpers._authorized_upload_source`) applies the same gate: `send_message` media paths are
+model-chosen, arrive as `(path, is_voice)` pairs, and must never be dropped silently or uploaded
+ungated. Its result reports `media_delivered` or a `delivery: partial` error.
 
 ### 15. Sender identity and DM replies
 
@@ -175,11 +178,14 @@ internal:
 | Events | `gateway.platforms.event` (`MessageEvent`, `MessageType`, `ProcessingOutcome`) |
 | Setup wizard | `hermes_cli.setup` (prompts), `hermes_cli.cli_output`, `hermes_cli.config` |
 
-Four imports have no public equivalent and stay, each failing safe: `agent.markdown_tables`
+Five imports are outside that list and stay, each failing safe: `agent.markdown_tables`
 (table realign; text is sent unconverted if it is gone), `hermes_cli.plugins.invoke_hook`
-(decision 5), `hermes_cli.commands.is_gateway_known_command` (decision 6), and the ContextVars
+(decision 5), `hermes_cli.commands.is_gateway_known_command` (decision 6), the ContextVars
 in `gateway.session_context` (decision 14: the public `get_session_env` falls back to
-`os.environ`, which authorization must not trust). Do not add a fifth.
+`os.environ`, which authorization must not trust), and
+`gateway.platforms.send_targets.StandaloneSendPolicy` (the type `PlatformEntry.standalone_send`
+takes; its module documents itself as the public send contract but is not in the list yet;
+without it media-only `send_message` is refused, as on 0.21). Do not add a sixth.
 
 ## Known pitfalls
 

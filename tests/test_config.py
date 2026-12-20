@@ -136,3 +136,8 @@ class TestYamlBridge:
             assert registered["dashboard_description"] and registered["docs_url"].startswith("https://")
         else:
             assert "dashboard_description" not in registered
+        # Same for the media policy that lets send_message deliver a file with no text.
+        if "standalone_send" in PlatformEntry.__dataclass_fields__:
+            assert registered["standalone_send"].media_via_adapter is True
+        else:
+            assert "standalone_send" not in registered
