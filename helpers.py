@@ -13,7 +13,7 @@ import re
 import unicodedata
 from datetime import datetime, UTC
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import quote, unquote, urlsplit, urlunsplit
 
 logger = logging.getLogger(__name__)
@@ -809,21 +809,42 @@ def format_tables_as_code(text: str) -> str:
     )
 
 
+def _media_paths(media_files: Any) -> Optional[List[str]]:
+    """File paths out of Hermes' media descriptors, or ``None`` when an entry is not one.
+
+    Hermes sends ``(path, is_voice)`` pairs; a bare path is accepted too.  ``is_voice``
+    is unused: Rocket.Chat has one attachment type.  An unknown entry fails the send
+    rather than being skipped, which would report success for a file that never left.
+    """
+    paths: List[str] = []
+    for item in media_files or []:
+        if isinstance(item, (list, tuple)) and item:
+            item = item[0]
+        if not isinstance(item, (str, Path)) or not str(item):
+            return None
+        paths.append(str(item))
+    return paths
+
+
 async def _standalone_send(
     pconfig,
     chat_id: str,
     message: str,
     *,
     thread_id: Optional[str] = None,
-    media_files: Optional[List[str]] = None,
+    media_files: Optional[List[Any]] = None,
     force_document: bool = False,
 ) -> Dict[str, Any]:
     """Open an ephemeral REST-only connection to send a message for cron delivery.
 
     Uses ``chat.postMessage`` via aiohttp (no DDP WebSocket), chunking text at
     Rocket.Chat's UTF-16 message limit, then uploads each ``media_files`` entry
-    through the two-step ``rooms.media`` flow.  ``force_document`` is accepted
-    for signature parity: Rocket.Chat has one attachment type.
+    through the two-step ``rooms.media`` flow under the live adapter's file-upload
+    opt-in and allowed roots.  ``force_document`` is accepted for signature parity:
+    Rocket.Chat has one attachment type.
+
+    The result says what happened to the files: ``media_delivered`` on success, or an
+    error that carries ``delivery: partial`` and the ids that already reached the room.
     """
     if (
         not is_valid_server_identifier(chat_id)
@@ -842,7 +863,9 @@ async def _standalone_send(
     except ValueError:
         return {"error": "Rocket.Chat standalone send configuration is invalid"}
 
-    files = [str(item) for item in (media_files or []) if isinstance(item, (str, Path)) and str(item)]
+    files = _media_paths(media_files)
+    if files is None:
+        return {"error": "Rocket.Chat standalone send got an invalid media descriptor"}
     if not message.strip() and not files:
         return {"error": "Rocket.Chat standalone send has nothing to deliver"}
 
@@ -867,6 +890,7 @@ async def _standalone_send(
         chunks = [message] if message.strip() else []
 
     last_id: Optional[str] = None
+    landed: List[str] = []
     try:
         async with aiohttp.ClientSession(
             timeout=aiohttp.ClientTimeout(total=120), trust_env=False
@@ -899,23 +923,32 @@ async def _standalone_send(
                     ):
                         return {"error": "Rocket.Chat standalone send returned an invalid target"}
                     last_id = msg["_id"]
+                    landed.append(last_id)
 
             delivered = 0
             for file_path in files:
-                message_id = await _standalone_upload(
-                    session, url, headers, chat_id, file_path, thread_id
+                source = await _authorized_upload_source(chat_id, file_path)
+                reason = "upload failed" if source else "delivery is not authorized"
+                message_id = source and await _standalone_upload(
+                    session, url, headers, chat_id, source, thread_id
                 )
-                if message_id is None:
-                    return {
-                        "error": "Rocket.Chat standalone media upload failed",
+                if not message_id:
+                    failure: Dict[str, Any] = {
+                        "error": f"Rocket.Chat standalone media {reason}",
                         "message_id": last_id,
                         "delivered_files": delivered,
                     }
+                    if landed:
+                        # Hermes' delivery contract: what reached the room is not replayed.
+                        failure.update(delivery="partial", delivered_message_ids=landed)
+                    return failure
                 last_id = message_id
+                landed.append(message_id)
                 delivered += 1
         result: Dict[str, Any] = {"success": True, "message_id": last_id}
         if files:
-            result["delivered_files"] = len(files)
+            # ``media_delivered`` is what Hermes reads before warning that media was omitted.
+            result.update(delivered_files=len(files), media_delivered=True)
         return result
     except Exception as exc:
         logger.warning(
@@ -924,39 +957,59 @@ async def _standalone_send(
         return {"error": "Rocket.Chat standalone send failed"}
 
 
+async def _authorized_upload_source(room_id: str, file_path: str) -> Optional[Tuple[bytes, str]]:
+    """``(bytes, file name)`` of a host file the operator allows to leave, else ``None``.
+
+    ``send_message`` media paths are chosen by the model, and without a running gateway
+    they arrive here instead of at ``MediaMixin._send_local_file``.  The same gates apply:
+    the file-upload opt-in, the allowed roots, the descriptor-relative open and the
+    agent-file size limit.
+    """
+    import asyncio
+
+    from .tools import (
+        _audit_security_event,
+        _authorized_file_path,
+        _has_unsafe_control,
+        _max_agent_file_bytes,
+        _read_regular_file,
+        file_uploads_enabled,
+    )
+
+    def audit(outcome: str, scope: str) -> None:
+        _audit_security_event(
+            tool="rocketchat_standalone_send_file", outcome=outcome,
+            platform="rocketchat", scope=scope, room_id=room_id,
+        )
+
+    if not file_uploads_enabled():
+        audit("deny", "file_uploads_disabled")
+        return None
+    plan, path_error = _authorized_file_path(file_path)
+    if path_error or plan is None or _has_unsafe_control(plan.name):
+        audit("deny", "path_denied")
+        return None
+    audit("allow", "standalone_media_delivery")
+    data, _, read_error = await asyncio.to_thread(_read_regular_file, plan, _max_agent_file_bytes())
+    if read_error or data is None:
+        return None
+    return data, plan.name
+
+
 async def _standalone_upload(
     session: Any,
     base_url: str,
     headers: Dict[str, str],
     room_id: str,
-    file_path: str,
+    source: Tuple[bytes, str],
     thread_id: Optional[str],
 ) -> Optional[str]:
-    """Upload one Hermes-produced file through ``rooms.media`` + ``rooms.mediaConfirm``.
-
-    Paths come from Hermes itself (cron output, ``send_message`` media), not from
-    the model, so no allowed-root policy applies; the file must still be a regular
-    file below the network-media byte budget.
-    """
-    import asyncio
-
+    """Upload one authorized file through ``rooms.media`` + ``rooms.mediaConfirm``."""
     import aiohttp
 
     if not is_valid_url_path_identifier(room_id):
         return None
-    path = Path(file_path)
-    try:
-        if not path.is_file():
-            logger.warning("Rocket.Chat standalone media path is not a regular file")
-            return None
-        size = path.stat().st_size
-    except OSError:
-        return None
-    if size > media_download_max_bytes():
-        logger.warning("Rocket.Chat standalone media exceeds the configured byte budget")
-        return None
-    data = await asyncio.to_thread(path.read_bytes)
-    filename = path.name or "file.bin"
+    data, filename = source
     content_type = mimetypes.guess_type(filename)[0] or "application/octet-stream"
     form = aiohttp.FormData()
     form.add_field("file", data, filename=filename, content_type=content_type)

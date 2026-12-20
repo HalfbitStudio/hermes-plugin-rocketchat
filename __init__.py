@@ -100,12 +100,23 @@ def register(ctx):
             emoji=emoji,
         )
 
-    # Older cores (0.21) have no card fields and reject unknown register_platform kwargs.
+    # Older cores (0.21) have no card or send-policy fields and reject unknown
+    # register_platform kwargs.
     from gateway.platform_registry import PlatformEntry
 
+    optional = dict(_DASHBOARD_CARD)
+    try:
+        from gateway.platforms.send_targets import StandaloneSendPolicy
+
+        # Without a policy send_message refuses a media-only send to a plugin platform.
+        # With it, media goes to the live adapter's native upload, else to the standalone
+        # sender.
+        optional["standalone_send"] = StandaloneSendPolicy(label="Rocket.Chat", media_via_adapter=True)
+    except (ImportError, TypeError):
+        pass
     known = {f.name for f in dataclasses.fields(PlatformEntry)}
     ctx.register_platform(
-        **{key: value for key, value in _DASHBOARD_CARD.items() if key in known},
+        **{key: value for key, value in optional.items() if key in known},
         name="rocketchat",
         label="Rocket.Chat",
         adapter_factory=lambda cfg: RocketchatAdapter(cfg),
