@@ -1,13 +1,30 @@
-# Rocket.Chat Plugin for Hermes Agent
+<p align="center">
+  <img src="docs/assets/banner.svg" alt="Rocket.Chat for Hermes Agent" width="100%">
+</p>
+
+<h1 align="center">Rocket.Chat Plugin for Hermes Agent</h1>
+
+<p align="center">
+  <a href="https://github.com/HalfbitStudio/hermes-plugin-rocketchat/actions/workflows/ci.yml"><img src="https://github.com/HalfbitStudio/hermes-plugin-rocketchat/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <img src="https://img.shields.io/badge/python-3.11%2B-blue" alt="Python 3.11+">
+  <img src="https://img.shields.io/badge/Rocket.Chat-6.x%20to%208.x-F5455C" alt="Rocket.Chat 6.x to 8.x">
+  <img src="https://img.shields.io/badge/Hermes%20Agent-0.21%2B-D9A13F" alt="Hermes Agent 0.21+">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="License MIT"></a>
+</p>
+
+<p align="center">
+  <a href="#installation">Installation</a> ·
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#configuration">Configuration</a> ·
+  <a href="#agent-tools">Agent tools</a> ·
+  <a href="#security-defaults">Security</a> ·
+  <a href="#troubleshooting">Troubleshooting</a>
+</p>
 
 Connects [Hermes Agent](https://hermes-agent.nousresearch.com/) to a self-hosted Rocket.Chat
 workspace: REST API v1 for everything the bot sends, the Realtime (DDP) WebSocket for everything
 it receives. Ships as a standalone plugin with no changes to Hermes core and no extra Python
 dependencies (`aiohttp` is already part of Hermes).
-
-[![CI](https://github.com/HalfbitStudio/hermes-plugin-rocketchat/actions/workflows/ci.yml/badge.svg)](https://github.com/HalfbitStudio/hermes-plugin-rocketchat/actions/workflows/ci.yml)
-![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue)
-![License MIT](https://img.shields.io/badge/license-MIT-green)
 
 ```
 alice   > @hermes-bot summarize this thread and post it to #reports
@@ -16,6 +33,21 @@ hermes  > [rocketchat_get_thread]  12 replies, newest first
 hermes  > [rocketchat_post]        #reports: "Deploy thread summary: ..."
 hermes  > ✅ Posted the summary to #reports (message L9kq...).
 ```
+
+## Features
+
+| Feature | Notes |
+|---|---|
+| Inbound stream | DDP `__my_messages__`; login result verified, subscription readiness tracked, republished documents filtered, keepalive and reconnect with backoff |
+| Outbound | `chat.postMessage`, `chat.update`, `chat.delete`; UTF-16-aware splitting at 5000 |
+| Threads | Channel and group replies, clarifications and status messages stay under one root in `thread` mode; DMs stay flat; first turn in a thread gets the newest replies as context |
+| Media | Attachment download (including object-storage redirects), voice → MP3 via ffmpeg, uploads through `rooms.media` + `rooms.mediaConfirm`, cron deliveries with attachments |
+| Reactions | 👀 / ✅ / ❌ with idempotent `shouldReact` |
+| Typing indicator | `user-activity` with the identity the workspace expects, thread-aware |
+| Topic sync | Optional, default off, trusted writers only |
+| Slash commands | Hermes commands at position 0; Rocket.Chat-native commands forwarded only when allowlisted |
+| Agent tools | Ten tools, read/write split, see below |
+| Configuration | `.env` or `config.yaml`, profile-scoped, setup wizard |
 
 ## Installation
 
@@ -31,14 +63,15 @@ The installer clones this repository into `~/.hermes/plugins/rocketchat-platform
 On Hermes 1.x the installed plugin also appears in the dashboard and Desktop app under
 Connections → Messaging, where the same settings can be entered instead of running the wizard.
 
-If Hermes disabled the plugin after updating to 1.5.0, update to 1.5.1 or newer and explicitly
-re-enable it before restarting:
-
-```bash
-hermes plugins update rocketchat-platform
-hermes plugins enable rocketchat-platform
-hermes gateway restart
-```
+> [!NOTE]
+> If Hermes disabled the plugin after updating to 1.5.0, update to 1.5.1 or newer and explicitly
+> re-enable it before restarting:
+>
+> ```bash
+> hermes plugins update rocketchat-platform
+> hermes plugins enable rocketchat-platform
+> hermes gateway restart
+> ```
 
 Requirements: Hermes Agent 0.21 or newer (tested on 0.21.5 and 1.0.7; Hermes 1.x itself runs on
 Python 3.14), a Rocket.Chat 6.x, 7.x or 8.x workspace, and `ffmpeg` on the gateway host if voice
@@ -175,6 +208,9 @@ platforms:
 
 ### Who may talk to the bot
 
+<details>
+<summary>Show 6 variables</summary>
+
 | Variable | Default | Description |
 |---|---|---|
 | `ROCKETCHAT_ALLOWED_USERS` | `""` | Comma-separated Rocket.Chat user IDs |
@@ -184,7 +220,12 @@ platforms:
 | `ROCKETCHAT_REQUIRE_MEMBERSHIP` | `true` | Ignore public rooms the bot has not joined |
 | `ROCKETCHAT_FREE_RESPONSE_CHANNELS` | `""` | Room IDs exempt from the mention requirement |
 
+</details>
+
 ### Conversation behaviour
+
+<details>
+<summary>Show 10 variables</summary>
 
 | Variable | Default | Description |
 |---|---|---|
@@ -199,7 +240,12 @@ platforms:
 | `ROCKETCHAT_MEDIA_DOWNLOAD_MAX_BYTES` | `104857600` | Inbound attachment budget per message and outbound URL-media limit (hard cap 1 GiB) |
 | `ROCKETCHAT_ALLOW_PRIVATE_FILE_REDIRECTS` | `false` | Follow attachment redirects to non-public hosts (LAN object storage) |
 
-### Agent tools
+</details>
+
+### Agent tool settings
+
+<details>
+<summary>Show 19 variables</summary>
 
 | Variable | Default | Description |
 |---|---|---|
@@ -222,6 +268,8 @@ platforms:
 | `ROCKETCHAT_AGENT_RESPONSE_MAX_BYTES` | `2097152` | Maximum JSON body per REST response (64 KiB–16 MiB) |
 | `ROCKETCHAT_AGENT_MAX_CONCURRENCY` | `4` | Concurrent agent REST calls |
 | `ROCKETCHAT_AGENT_REQUESTS_PER_MINUTE` | `120` | Per-process budget for agent REST calls |
+
+</details>
 
 Boolean values: `1`, `true`, `yes`, `on` enable; anything else disables.
 
@@ -265,21 +313,6 @@ are ignored. Retrieved text is marked untrusted and heuristically redacted, but 
 contain prompt injection: keep write tools off for research-only deployments and require human
 review for consequential actions. Use a dedicated bot account with the minimum room memberships,
 never an administrator token.
-
-## Features
-
-| Feature | Notes |
-|---|---|
-| Inbound stream | DDP `__my_messages__`; login result verified, subscription readiness tracked, republished documents filtered, keepalive and reconnect with backoff |
-| Outbound | `chat.postMessage`, `chat.update`, `chat.delete`; UTF-16-aware splitting at 5000 |
-| Threads | Channel and group replies, clarifications and status messages stay under one root in `thread` mode; DMs stay flat; first turn in a thread gets the newest replies as context |
-| Media | Attachment download (including object-storage redirects), voice → MP3 via ffmpeg, uploads through `rooms.media` + `rooms.mediaConfirm`, cron deliveries with attachments |
-| Reactions | 👀 / ✅ / ❌ with idempotent `shouldReact` |
-| Typing indicator | `user-activity` with the identity the workspace expects, thread-aware |
-| Topic sync | Optional, default off, trusted writers only |
-| Slash commands | Hermes commands at position 0; Rocket.Chat-native commands forwarded only when allowlisted |
-| Agent tools | Ten tools, read/write split, see below |
-| Configuration | `.env` or `config.yaml`, profile-scoped, setup wizard |
 
 ## Agent tools
 
@@ -400,6 +433,12 @@ against a disposable local workspace (Docker) or your own one is described in
   configuration; the live smoke test with its disposable Rocket.Chat + MinIO stack; and this
   documentation set (README, AGENTS.md, CHANGELOG, `docs/architecture.md`, SECURITY.md,
   CONTRIBUTING.md).
+
+The banner uses the [Rocket.Chat logo](https://github.com/RocketChat/Rocket.Chat.Artwork)
+([CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)) and the
+[Hermes Agent](https://github.com/NousResearch/hermes-agent) icon; neither is covered by this
+repository's MIT license. Rocket.Chat is a registered trademark. This is a community plugin, not
+an official Rocket.Chat product.
 
 Published as a standalone repository per the
 [hermes-agent plugin policy](https://github.com/NousResearch/hermes-agent/blob/main/CONTRIBUTING.md).
